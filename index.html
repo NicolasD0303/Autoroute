@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Autoroutes — position & prochain péage</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0A3D91">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root{
+    --bleu:#0A3D91;       /* bleu signalisation autoroutière */
+    --bleu-fonce:#062A66;
+    --blanc:#FFFFFF;
+    --jaune:#F2C500;      /* jaune "péage" */
+    --gris:#5C6470;
+    --fond:#F1F3F6;
+    --rouge:#C8102E;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--fond);color:#111}
+  #map{position:absolute;inset:0;z-index:0}
+  /* Bandeau de signalisation en haut */
+  header{position:absolute;top:0;left:0;right:0;z-index:500;background:var(--bleu);color:var(--blanc);
+    padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:12px;
+    box-shadow:0 2px 8px rgba(0,0,0,.25)}
+  header .axe{background:var(--blanc);color:var(--rouge);font-weight:800;font-size:22px;letter-spacing:.5px;
+    padding:4px 10px;border:3px solid var(--rouge);border-radius:4px;min-width:64px;text-align:center}
+  header .axe.inconnu{color:var(--gris);border-color:var(--gris);font-size:13px;font-weight:600}
+  header .titre{font-size:13px;line-height:1.3;opacity:.95}
+  header .titre b{display:block;font-size:15px}
+  /* Panneau bas */
+  #panel{position:absolute;left:0;right:0;bottom:0;z-index:500;background:var(--blanc);
+    border-radius:18px 18px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom));
+    box-shadow:0 -4px 16px rgba(0,0,0,.18)}
+  .ligne{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+  .etiquette{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--gris);font-weight:600}
+  .peage-nom{font-size:17px;font-weight:700;margin-top:2px}
+  .dist{font-size:44px;font-weight:800;line-height:1;color:var(--bleu);white-space:nowrap}
+  .dist small{font-size:16px;font-weight:600;color:var(--gris);margin-left:3px}
+  .sec{margin-top:10px;font-size:13px;color:var(--gris);display:flex;flex-wrap:wrap;gap:6px 14px}
+  .sec span b{color:#111;font-weight:600}
+  .actions{margin-top:12px;display:flex;gap:8px}
+  button{flex:1;border:0;border-radius:10px;padding:12px;font-size:15px;font-weight:700;cursor:pointer}
+  #btnLoc{background:var(--bleu);color:var(--blanc)}
+  #btnLoc:focus-visible,#btnRefresh:focus-visible{outline:3px solid var(--jaune);outline-offset:2px}
+  #btnRefresh{background:var(--fond);color:var(--bleu)}
+  #statut{margin-top:8px;font-size:12px;color:var(--gris)}
+  #statut.err{color:var(--rouge);font-weight:600}
+  .marqueur-peage{background:var(--jaune);border:2px solid #111;border-radius:4px;width:14px!important;height:14px!important}
+  #modes{position:absolute;z-index:500;top:calc(70px + env(safe-area-inset-top));left:12px;display:flex;
+    background:var(--blanc);border-radius:10px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+  #modes button{flex:none;border-radius:0;padding:8px 12px;font-size:13px;background:var(--blanc);color:var(--bleu)}
+  #modes button.on{background:var(--bleu);color:var(--blanc)}
+  #legende{position:absolute;z-index:500;top:calc(112px + env(safe-area-inset-top));left:12px;background:rgba(255,255,255,.95);
+    border-radius:10px;padding:8px 10px;font-size:11px;line-height:1.7;box-shadow:0 2px 8px rgba(0,0,0,.2);max-width:170px}
+  #legende i{display:inline-block;width:16px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
+  .lbl-axe{background:var(--blanc)!important;border:2px solid var(--rouge)!important;color:var(--rouge)!important;
+    font-weight:800;font-size:11px;padding:0 4px!important;border-radius:3px;box-shadow:none!important}
+  .lbl-axe::before{display:none}
+  body.simplifie #map{background:#E8ECF1}
+  /* Fiches concessionnaires */
+  #fiches{position:absolute;inset:0;z-index:600;background:var(--fond);overflow-y:auto;
+    padding:0 14px calc(20px + env(safe-area-inset-bottom))}
+  #fichesBarre{position:sticky;top:0;z-index:1;background:var(--bleu);color:var(--blanc);margin:0 -14px 12px;
+    padding:calc(12px + env(safe-area-inset-top)) 14px 12px;display:flex;justify-content:space-between;align-items:center}
+  #fichesBarre b{font-size:17px}
+  #fermerFiches{flex:none;background:rgba(255,255,255,.15);color:var(--blanc);padding:8px 14px;border-radius:8px;font-size:14px}
+  .fiche{background:var(--blanc);border-radius:12px;padding:14px;margin-bottom:12px;
+    box-shadow:0 1px 4px rgba(0,0,0,.08);border-left:6px solid var(--gris)}
+  .fiche h3{font-size:16px;margin-bottom:10px}
+  .tel{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .tel label{font-size:11px;font-weight:800;width:78px;text-transform:uppercase;letter-spacing:.04em}
+  .tel.vert label{color:#1B7F3B}
+  .tel.rouge label{color:var(--rouge)}
+  .tel input{flex:1;min-width:0;padding:9px;border:1.5px solid #D5DAE1;border-radius:8px;font-size:15px}
+  .tel.vert input:focus{outline:2px solid #1B7F3B;border-color:#1B7F3B}
+  .tel.rouge input:focus{outline:2px solid var(--rouge);border-color:var(--rouge)}
+  .tel a{flex:none;text-decoration:none;font-size:13px;font-weight:700;padding:8px 10px;border-radius:8px;color:var(--blanc)}
+  .tel.vert a{background:#1B7F3B}
+  .tel.rouge a{background:var(--rouge)}
+  .tel a[hidden]{display:none}
+  .fiche textarea{width:100%;min-height:64px;padding:9px;border:1.5px solid #D5DAE1;border-radius:8px;
+    font-size:14px;font-family:inherit;resize:vertical}
+  .fiche textarea:focus{outline:2px solid var(--bleu);border-color:var(--bleu)}
+  .fiche .etiquette{margin:6px 0 4px;display:block}
+  .lien-fiche{color:var(--bleu);font-weight:700;text-decoration:underline;cursor:pointer}
+  .marqueur-moi{background:var(--bleu);border:3px solid var(--blanc);border-radius:50%;width:18px!important;height:18px!important;box-shadow:0 0 0 4px rgba(10,61,145,.3)}
+  .marqueur-force{display:flex;align-items:center;justify-content:center;background:#14264D;color:#fff;
+    font-weight:800;font-size:9px;letter-spacing:.02em;border:2px solid #fff;border-radius:6px;
+    width:28px!important;height:20px!important;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+  .marqueur-force.crs{background:#3E4A5C}
+  .leaflet-control-attribution{font-size:9px}
+  @media (prefers-reduced-motion:no-preference){ .dist{transition:color .3s} }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<header>
+  <div id="axe" class="axe inconnu">—</div>
+  <div class="titre"><b id="axeNom">Axe non déterminé</b><span id="axeInfo">Activez la localisation pour commencer</span></div>
+</header>
+
+<div id="modes" role="tablist">
+  <button id="mCarte" class="on">Carte détaillée</button>
+  <button id="mReseau">Réseau simplifié</button>
+  <button id="mFiches">Fiches</button>
+</div>
+<div id="fiches" hidden>
+  <div id="fichesBarre"><b>Fiches concessionnaires</b><button id="fermerFiches">Fermer</button></div>
+  <div id="fichesListe"></div>
+</div>
+<div id="legende" hidden>
+  <b>Concessionnaires</b><br>
+  <i style="background:#2E8B57"></i>Sanef / SAPN<br>
+  <i style="background:#D22730"></i>APRR / AREA<br>
+  <i style="background:#E87722"></i>ASF (Vinci)<br>
+  <i style="background:#2E74B5"></i>Cofiroute (Vinci)<br>
+  <i style="background:#7A3E9D"></i>Escota (Vinci)<br>
+  <i style="background:#C48F00"></i>Autres concessions<br>
+  <i style="background:#8A939E"></i>Gratuite
+</div>
+
+<div id="panel">
+  <div class="ligne">
+    <div>
+      <div class="etiquette">Prochain péage</div>
+      <div class="peage-nom" id="peageNom">—</div>
+    </div>
+    <div class="dist" id="peageDist">—</div>
+  </div>
+  <div class="sec">
+    <span>Vitesse <b id="vitesse">—</b></span>
+    <span>Cap <b id="cap">—</b></span>
+    <span>Précision GPS <b id="precision">—</b></span>
+  </div>
+  <div class="actions">
+    <button id="btnLoc">Suivre ma position</button>
+    <button id="btnRefresh">Recharger les péages</button>
+  </div>
+  <div id="statut">En attente de localisation.</div>
+</div>
+
+<script>
+/* ---------- Carte ---------- */
+const map = L.map('map',{zoomControl:false}).setView([46.6,2.4],6);
+const tuiles=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+L.control.zoom({position:'topright'}).addTo(map);
+const coucheAuto = L.layerGroup().addTo(map);   // tracés d'autoroutes chargés autour de moi
+const couchePeages = L.layerGroup().addTo(map);
+const coucheForces = L.layerGroup().addTo(map); // pelotons autoroutiers gendarmerie / CRS
+let marqueurMoi=null, cercleMoi=null, ligneVers=null;
+
+/* ---------- Données de secours (gares de péage principales, coordonnées approximatives) ---------- */
+const PEAGES_SECOURS = [
+ {nom:"Saint-Arnoult-en-Yvelines",ref:"A10",lat:48.5636,lon:1.9503},
+ {nom:"Fleury-en-Bière",ref:"A6",lat:48.4425,lon:2.5275},
+ {nom:"Chamant (Senlis)",ref:"A1",lat:49.2155,lon:2.6335},
+ {nom:"Coutevroult",ref:"A4",lat:48.8620,lon:2.8380},
+ {nom:"Marolles-sur-Seine",ref:"A5",lat:48.3820,lon:2.9810},
+ {nom:"Buchelay (flux libre)",ref:"A13",lat:48.9760,lon:1.6650},
+ {nom:"Incarville (flux libre)",ref:"A13",lat:49.2350,lon:1.1830},
+ {nom:"Montesson (flux libre)",ref:"A14",lat:48.9160,lon:2.1440},
+ {nom:"Monnaie (Tours nord)",ref:"A10",lat:47.5010,lon:0.7970},
+ {nom:"Sorigny (Tours sud)",ref:"A10",lat:47.2430,lon:0.6960},
+ {nom:"Virsac (Bordeaux nord)",ref:"A10",lat:45.0180,lon:-0.4780},
+ {nom:"Villefranche-Limas",ref:"A6",lat:45.9855,lon:4.6970},
+ {nom:"Vienne-Reventin",ref:"A7",lat:45.4510,lon:4.8640},
+ {nom:"Lançon-Provence",ref:"A7",lat:43.5860,lon:5.1350},
+ {nom:"Roquemaure",ref:"A9",lat:44.0680,lon:4.7420},
+ {nom:"Le Boulou",ref:"A9",lat:42.5140,lon:2.8360},
+ {nom:"Saint-Quentin-Fallavier",ref:"A43",lat:45.6390,lon:5.0900},
+ {nom:"La Turbie",ref:"A8",lat:43.7410,lon:7.4020},
+];
+
+/* ---------- Concessionnaires (repli si OSM ne fournit pas le tag operator) ---------- */
+const CONCESSIONNAIRES = {
+ A1:"Sanef",A2:"Sanef",A4:"Sanef",A16:"Sanef",A26:"Sanef",A29:"Sanef",
+ A13:"Sanef (SAPN)",A14:"Sanef (SAPN)",
+ A5:"APRR",A6:"APRR",A31:"APRR",A36:"APRR",A39:"APRR",
+ A40:"APRR (ouest) / ATMB (est)",A71:"Cofiroute (nord) / APRR (sud)",
+ A41:"AREA",A43:"AREA / SFTRF (Maurienne)",A48:"AREA",A49:"AREA",
+ A7:"ASF (Vinci)",A9:"ASF (Vinci)",A61:"ASF (Vinci)",A62:"ASF (Vinci)",A64:"ASF (Vinci)",
+ A66:"ASF (Vinci)",A72:"ASF (Vinci)",A83:"ASF (Vinci)",A87:"ASF (Vinci)",
+ A89:"ASF (ouest) / APRR (est)",A10:"Cofiroute (nord) / ASF (sud)",
+ A11:"Cofiroute (Vinci)",A85:"Cofiroute (Vinci)",A28:"Alis (nord) / Cofiroute (sud)",
+ A63:"Atlandes (nord) / ASF (sud)",A65:"A'liénor",A19:"Arcour (Vinci)",A79:"ALIAE (Eiffage)",
+ A8:"Escota (Vinci)",A50:"Escota (Vinci)",A51:"Escota / AREA",A52:"Escota (Vinci)",A57:"Escota (Vinci)",
+ A20:"Gratuite (nord) / ASF (sud)",A75:"Gratuite (sauf viaduc de Millau — Eiffage)",A150:"Albea"
+};
+function concessionnaire(a){
+  if(a.op) return a.op+" <small>(donnée OSM)</small>";
+  if(a.ref && CONCESSIONNAIRES[a.ref]) return CONCESSIONNAIRES[a.ref]+" <small>(estimation par axe)</small>";
+  return "Inconnu";
+}
+
+/* ---------- Géométrie ---------- */
+const R=6371000;
+const rad=d=>d*Math.PI/180, deg=r=>r*180/Math.PI;
+function distance(a,b){const dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon);
+  const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));}
+function bearing(a,b){const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat));
+  const x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));
+  return (deg(Math.atan2(y,x))+360)%360;}
+function ecartAngle(a,b){let d=Math.abs(a-b)%360;return d>180?360-d:d;}
+// distance d'un point à un segment (approx plan local, suffisant à l'échelle de quelques km)
+function distSegment(p,a,b){
+  const kx=Math.cos(rad(p.lat))*111320,ky=110540;
+  const px=(p.lon-a.lon)*kx,py=(p.lat-a.lat)*ky,bx=(b.lon-a.lon)*kx,by=(b.lat-a.lat)*ky;
+  const l2=bx*bx+by*by; if(!l2) return Math.hypot(px,py);
+  const t=Math.max(0,Math.min(1,(px*bx+py*by)/l2));
+  return Math.hypot(px-t*bx,py-t*by);}
+
+/* ---------- État ---------- */
+let moi=null, capActuel=null, dernierePos=null;
+let autoroutes=[];   // {ref,name,coords:[{lat,lon}]}
+let peages=[];       // {nom,ref,lat,lon}
+let forces=[];       // unités PA/CRS issues d'OpenStreetMap
+let forcesPerso=[];  // unités ajoutées à la main (appui long), enregistrées sur l'appareil
+try{forcesPerso=JSON.parse(localStorage.getItem('unites-perso'))||[];}catch(e){forcesPerso=[];}
+let sourcePeages="secours";
+let derniereRequete=null;
+
+/* ---------- Overpass : autoroutes et péages autour de moi ---------- */
+async function chargerReseau(pos){
+  const rayonAuto=4000, rayonPeage=90000, rayonForces=120000;
+  const q=`[out:json][timeout:25];
+  (
+    way["highway"~"^(motorway|motorway_link)$"](around:${rayonAuto},${pos.lat},${pos.lon});
+    node["barrier"="toll_booth"](around:${rayonPeage},${pos.lat},${pos.lon});
+    node["highway"="toll_gantry"](around:${rayonPeage},${pos.lat},${pos.lon});
+    nwr["amenity"="police"]["name"~"autorout|Autorout|CRS autorout|[Pp]eloton",i](around:${rayonForces},${pos.lat},${pos.lon});
+  );
+  out geom;`;
+  setStatut("Chargement du réseau autour de vous…");
+  try{
+    const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)});
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    const j=await r.json();
+    autoroutes=[]; forces=[]; const nouveaux=[];
+    for(const el of j.elements){
+      const t=el.tags||{};
+      if(el.type==="way" && t.highway==="motorway" && el.geometry){
+        autoroutes.push({ref:(t.ref||"").split(";")[0].trim(),name:t.name||"",
+          op:t.operator||"",coords:el.geometry.map(g=>({lat:g.lat,lon:g.lon}))});
+        continue;
+      }
+      if(t.amenity==="police"){
+        let la=el.lat,lo=el.lon;
+        if(la==null && el.geometry && el.geometry.length){
+          la=el.geometry.reduce((s,g)=>s+g.lat,0)/el.geometry.length;
+          lo=el.geometry.reduce((s,g)=>s+g.lon,0)/el.geometry.length;
+        }
+        if(la!=null) forces.push({nom:t.name||"Unité autoroutière",lat:la,lon:lo,crs:/crs/i.test(t.name||"")});
+        continue;
+      }
+      if(el.type==="node" && (t.barrier==="toll_booth"||t.highway==="toll_gantry")){
+        nouveaux.push({nom:t.name||(t.highway==="toll_gantry"?"Portique flux libre":"Gare de péage"),
+          ref:(t.ref||"").split(";")[0].trim(),lat:el.lat,lon:el.lon,libre:t.highway==="toll_gantry"});
+      }
+    }
+    if(nouveaux.length){peages=nouveaux;sourcePeages="OpenStreetMap";}
+    else{peages=PEAGES_SECOURS;sourcePeages="secours";}
+    derniereRequete={lat:pos.lat,lon:pos.lon};
+    dessinerReseau();
+    setStatut(`Réseau chargé : ${autoroutes.length} tronçons, ${peages.length} péages, ${forces.length} unités PA/CRS (${sourcePeages}).`);
+  }catch(e){
+    peages=PEAGES_SECOURS;sourcePeages="secours";autoroutes=[];forces=[];
+    dessinerReseau();
+    setStatut("Serveur cartographique injoignable — liste de secours des grandes barrières utilisée (approximatif).",true);
+  }
+}
+function dessinerReseau(){
+  coucheAuto.clearLayers(); couchePeages.clearLayers();
+  for(const a of autoroutes){
+    L.polyline(a.coords.map(c=>[c.lat,c.lon]),{color:'#0A3D91',weight:6,opacity:.8})
+      .bindPopup(()=>`<b style="color:#C8102E">${a.ref||'A?'}</b> ${a.name||''}<br>Concessionnaire : <b>${concessionnaire(a)}</b>${lienFiches(a.op||CONCESSIONNAIRES[a.ref]||'')}`)
+      .addTo(coucheAuto);
+  }
+  for(const p of peages) L.marker([p.lat,p.lon],{icon:L.divIcon({className:'marqueur-peage'})})
+    .bindPopup(`<b>${p.nom}</b>${p.ref?' — '+p.ref:''}`).addTo(couchePeages);
+  dessinerForces();
+}
+function dessinerForces(){
+  coucheForces.clearLayers();
+  const tous=[...forces,...forcesPerso.map((f,i)=>({...f,idx:i,perso:true}))];
+  for(const f of tous){
+    const ic=L.divIcon({className:'marqueur-force'+(f.crs?' crs':''),html:f.crs?'CRS':'PA',iconSize:[28,20]});
+    L.marker([f.lat,f.lon],{icon:ic})
+      .bindPopup(`<b>${f.nom}</b><br>${f.crs?'CRS autoroutière':'Peloton autoroutier — Gendarmerie'}`
+        +(f.perso?`<br><span class="lien-fiche" data-suppr="${f.idx}">Supprimer ce point</span>`:'')
+      ).addTo(coucheForces);
+  }
+}
+/* Appui long sur la carte détaillée : ajouter une unité manquante (enregistrée sur l'appareil) */
+map.on('contextmenu',e=>{
+  if(document.body.classList.contains('simplifie')) return;
+  const nom=prompt("Ajouter une unité ici — nom :","PA gendarmerie de ");
+  if(!nom||!nom.trim()) return;
+  forcesPerso.push({nom:nom.trim(),lat:e.latlng.lat,lon:e.latlng.lng,crs:/crs/i.test(nom)});
+  try{localStorage.setItem('unites-perso',JSON.stringify(forcesPerso));}catch(_){}
+  dessinerForces();
+});
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-suppr]');
+  if(b){
+    forcesPerso.splice(+b.dataset.suppr,1);
+    try{localStorage.setItem('unites-perso',JSON.stringify(forcesPerso));}catch(_){}
+    map.closePopup(); dessinerForces();
+  }
+});
+
+/* ---------- Analyse : sur quel axe ? prochain péage ? ---------- */
+function analyser(){
+  if(!moi) return;
+  // 1) axe le plus proche
+  let meilleur=null;
+  for(const a of autoroutes){
+    for(let i=0;i<a.coords.length-1;i++){
+      const d=distSegment(moi,a.coords[i],a.coords[i+1]);
+      if(!meilleur||d<meilleur.d){
+        meilleur={d,a,seg:[a.coords[i],a.coords[i+1]]};
+      }
+    }
+  }
+  const axeEl=document.getElementById('axe');
+  if(meilleur && meilleur.d<150){
+    axeEl.textContent=meilleur.a.ref||"A?"; axeEl.className="axe";
+    document.getElementById('axeNom').textContent=meilleur.a.name||("Autoroute "+(meilleur.a.ref||""));
+    document.getElementById('axeInfo').innerHTML=`à ${Math.round(meilleur.d)} m de l'axe · ${concessionnaire(meilleur.a).replace(/<[^>]+>/g,'')}`;
+  }else{
+    axeEl.textContent=autoroutes.length?"Hors autoroute":"—"; axeEl.className="axe inconnu";
+    document.getElementById('axeNom').textContent=meilleur?"Pas sur une autoroute":"Axe non déterminé";
+    document.getElementById('axeInfo').textContent=meilleur?`Autoroute la plus proche : ${meilleur.a.ref||'?'} à ${(meilleur.d/1000).toFixed(1)} km`:"Réseau non chargé";
+  }
+  // 2) prochain péage : devant moi (selon le cap) et de préférence sur le même axe
+  const refMoi=(meilleur&&meilleur.d<150)?meilleur.a.ref:null;
+  let candidats=peages.map(p=>({p,d:distance(moi,p),b:bearing(moi,p)}));
+  if(capActuel!==null) candidats=candidats.filter(c=>c.d<300||ecartAngle(c.b,capActuel)<70);
+  if(refMoi){const m=candidats.filter(c=>c.p.ref===refMoi); if(m.length) candidats=m;}
+  candidats.sort((x,y)=>x.d-y.d);
+  const best=candidats[0];
+  if(ligneVers){map.removeLayer(ligneVers);ligneVers=null;}
+  if(best){
+    document.getElementById('peageNom').textContent=best.p.nom+(best.p.ref?' · '+best.p.ref:'');
+    const km=best.d/1000;
+    document.getElementById('peageDist').innerHTML=(km<10?km.toFixed(1):Math.round(km))+'<small>km</small>';
+    ligneVers=L.polyline([[moi.lat,moi.lon],[best.p.lat,best.p.lon]],{color:'#F2C500',weight:3,dashArray:'6 8'}).addTo(map);
+  }else{
+    document.getElementById('peageNom').textContent="Aucun péage devant vous (dans la zone chargée)";
+    document.getElementById('peageDist').textContent="—";
+  }
+}
+
+/* ---------- Réseau national simplifié (tracés schématiques par grandes villes) ---------- */
+const C={sanef:"#2E8B57",aprr:"#D22730",asf:"#E87722",cofi:"#2E74B5",escota:"#7A3E9D",autre:"#C48F00",gratuit:"#8A939E"};
+const RESEAU=[
+ {r:"A1",n:"Paris – Lille",s:"Sanef",c:C.sanef,p:[[48.98,2.44],[49.42,2.82],[50.28,2.98],[50.63,3.06]]},
+ {r:"A2",n:"A1 – Valenciennes – Belgique",s:"Sanef",c:C.sanef,p:[[50.02,2.90],[50.36,3.52]]},
+ {r:"A4",n:"Paris – Reims – Metz – Strasbourg",s:"Sanef",c:C.sanef,p:[[48.85,2.55],[49.05,3.40],[49.26,4.03],[49.05,6.00],[48.90,6.90],[48.57,7.75]]},
+ {r:"A16",n:"Paris – Amiens – Calais",s:"Sanef",c:C.sanef,p:[[49.10,2.30],[49.55,2.10],[49.89,2.30],[50.53,1.62],[50.95,1.85]]},
+ {r:"A26",n:"Calais – Reims – Troyes",s:"Sanef",c:C.sanef,p:[[50.95,1.85],[50.29,2.78],[49.85,3.29],[49.26,4.03],[48.75,4.35],[48.30,4.07]]},
+ {r:"A29",n:"Le Havre – Amiens – Saint-Quentin",s:"Sanef",c:C.sanef,p:[[49.49,0.11],[49.61,0.90],[49.89,2.30],[49.85,3.29]]},
+ {r:"A13",n:"Paris – Rouen – Caen",s:"Sanef (SAPN)",c:C.sanef,p:[[48.87,2.22],[48.98,1.66],[49.28,1.18],[49.38,1.05],[49.30,0.30],[49.18,-0.37]]},
+ {r:"A14",n:"La Défense – Orgeval",s:"Sanef (SAPN)",c:C.sanef,p:[[48.89,2.23],[48.94,1.98]]},
+ {r:"A5",n:"Paris – Troyes – Langres",s:"APRR",c:C.aprr,p:[[48.62,2.63],[48.38,2.98],[48.30,4.07],[47.86,5.33]]},
+ {r:"A6",n:"Paris – Beaune – Lyon",s:"APRR",c:C.aprr,p:[[48.72,2.39],[48.44,2.53],[47.80,3.57],[47.02,4.84],[46.31,4.83],[45.90,4.75],[45.76,4.84]]},
+ {r:"A31",n:"Beaune – Nancy – Luxembourg",s:"APRR",c:C.aprr,p:[[47.02,4.84],[47.32,5.04],[47.86,5.33],[48.69,6.18],[49.12,6.18],[49.45,6.10]]},
+ {r:"A36",n:"Beaune – Besançon – Mulhouse",s:"APRR",c:C.aprr,p:[[47.02,4.90],[47.24,6.02],[47.62,6.85],[47.75,7.34]]},
+ {r:"A39",n:"Dijon – Bourg-en-Bresse",s:"APRR",c:C.aprr,p:[[47.28,5.10],[46.67,5.55],[46.21,5.23]]},
+ {r:"A40",n:"Mâcon – Genève – Chamonix",s:"APRR / ATMB",c:C.aprr,p:[[46.31,4.90],[46.21,5.23],[46.10,5.82],[46.11,6.35],[45.92,6.87]]},
+ {r:"A41",n:"Grenoble – Chambéry – Genève",s:"AREA",c:C.aprr,p:[[45.19,5.72],[45.56,5.92],[45.90,6.10],[46.14,6.10]]},
+ {r:"A43",n:"Lyon – Chambéry – Maurienne",s:"AREA / SFTRF",c:C.aprr,p:[[45.72,4.94],[45.60,5.28],[45.56,5.92],[45.47,6.35],[45.20,6.67]]},
+ {r:"A48",n:"Bourgoin – Grenoble",s:"AREA",c:C.aprr,p:[[45.57,5.32],[45.36,5.60],[45.19,5.72]]},
+ {r:"A7",n:"Lyon – Valence – Marseille",s:"ASF",c:C.asf,p:[[45.76,4.84],[45.05,4.85],[44.93,4.89],[44.14,4.81],[43.94,4.85],[43.65,5.10],[43.44,5.25],[43.30,5.37]]},
+ {r:"A9",n:"Orange – Montpellier – Espagne",s:"ASF",c:C.asf,p:[[44.10,4.80],[43.83,4.36],[43.61,3.88],[43.34,3.22],[43.18,3.00],[42.70,2.90],[42.47,2.95]]},
+ {r:"A61",n:"Narbonne – Carcassonne – Toulouse",s:"ASF",c:C.asf,p:[[43.18,3.00],[43.21,2.35],[43.60,1.50]]},
+ {r:"A62",n:"Toulouse – Agen – Bordeaux",s:"ASF",c:C.asf,p:[[43.65,1.40],[44.02,1.20],[44.20,0.62],[44.55,-0.25],[44.80,-0.55]]},
+ {r:"A64",n:"Toulouse – Tarbes – Bayonne",s:"ASF",c:C.asf,p:[[43.55,1.35],[43.23,0.07],[43.30,-0.37],[43.49,-1.48]]},
+ {r:"A63",n:"Bordeaux – Bayonne – Espagne",s:"Atlandes / ASF",c:C.asf,p:[[44.75,-0.63],[44.20,-1.00],[43.49,-1.48],[43.35,-1.66]]},
+ {r:"A89",n:"Bordeaux – Clermont – Lyon",s:"ASF / APRR",c:C.asf,p:[[44.88,-0.40],[45.16,1.20],[45.27,2.20],[45.75,3.00],[45.85,3.90],[45.80,4.55]]},
+ {r:"A83",n:"Nantes – Niort",s:"ASF",c:C.asf,p:[[47.15,-1.55],[46.67,-1.20],[46.32,-0.46]]},
+ {r:"A87",n:"Angers – La Roche-sur-Yon",s:"ASF",c:C.asf,p:[[47.42,-0.55],[46.98,-0.90],[46.67,-1.43]]},
+ {r:"A10",n:"Paris – Tours – Bordeaux",s:"Cofiroute (nord) / ASF (sud)",c:C.cofi,p:[[48.63,2.20],[48.20,1.90],[47.90,1.85],[47.39,0.69],[46.58,0.34],[45.95,-0.40],[45.75,-0.63],[44.88,-0.55]]},
+ {r:"A11",n:"Paris – Le Mans – Nantes",s:"Cofiroute",c:C.cofi,p:[[48.58,1.95],[48.44,1.10],[48.00,0.20],[47.47,-0.55],[47.22,-1.45]]},
+ {r:"A28",n:"Rouen – Le Mans – Tours",s:"Alis / Cofiroute",c:C.cofi,p:[[49.38,1.10],[48.75,0.60],[48.43,0.09],[48.00,0.20],[47.55,0.55],[47.39,0.69]]},
+ {r:"A85",n:"Angers – Tours – Vierzon",s:"Cofiroute",c:C.cofi,p:[[47.45,-0.45],[47.35,0.60],[47.28,1.40],[47.22,2.07]]},
+ {r:"A81",n:"Le Mans – Rennes",s:"Cofiroute",c:C.cofi,p:[[48.00,0.10],[48.07,-0.77],[48.11,-1.55]]},
+ {r:"A71",n:"Orléans – Bourges – Clermont",s:"Cofiroute (nord) / APRR (sud)",c:C.cofi,p:[[47.85,1.90],[47.22,2.07],[47.08,2.40],[46.34,2.60],[45.90,3.10]]},
+ {r:"A8",n:"Aix – Nice – Italie",s:"Escota",c:C.escota,p:[[43.55,5.30],[43.45,6.00],[43.55,6.95],[43.70,7.27],[43.79,7.50]]},
+ {r:"A50",n:"Marseille – Toulon",s:"Escota",c:C.escota,p:[[43.28,5.45],[43.17,5.70],[43.12,5.93]]},
+ {r:"A57",n:"Toulon – A8",s:"Escota",c:C.escota,p:[[43.12,5.95],[43.30,6.20],[43.45,6.25]]},
+ {r:"A51",n:"Aix – Gap",s:"Escota",c:C.escota,p:[[43.55,5.42],[43.98,5.78],[44.30,5.95],[44.45,5.95]]},
+ {r:"A19",n:"Orléans – Sens",s:"Arcour",c:C.autre,p:[[47.98,2.05],[48.10,2.70],[48.20,3.28]]},
+ {r:"A65",n:"Langon – Pau",s:"A'liénor",c:C.autre,p:[[44.55,-0.25],[44.00,-0.35],[43.30,-0.37]]},
+ {r:"A79",n:"Montmarault – Digoin (RCEA)",s:"ALIAE (Eiffage)",c:C.autre,p:[[46.32,2.95],[46.40,3.45],[46.48,3.98]]},
+ {r:"A20",n:"Vierzon – Limoges – Montauban",s:"Gratuite (nord) / ASF (sud)",c:C.gratuit,p:[[47.22,2.07],[46.60,1.55],[45.83,1.26],[45.16,1.53],[44.60,1.45],[44.02,1.35]]},
+ {r:"A75",n:"Clermont – Millau – Béziers",s:"Gratuite (sauf viaduc de Millau)",c:C.gratuit,p:[[45.75,3.13],[44.93,3.10],[44.10,3.08],[43.60,3.25],[43.34,3.22]]},
+ {r:"A84",n:"Caen – Rennes",s:"Gratuite",c:C.gratuit,p:[[49.15,-0.42],[48.65,-1.20],[48.11,-1.62]]},
+ {r:"A35",n:"Strasbourg – Mulhouse",s:"Gratuite",c:C.gratuit,p:[[48.57,7.75],[48.10,7.45],[47.75,7.34]]}
+];
+const coucheNational=L.layerGroup();
+const coucheFrance=L.layerGroup();
+map.createPane('fond'); map.getPane('fond').style.zIndex=350;
+/* Croquis de secours du contour (métropole + Corse), utilisé si le contour précis est injoignable */
+const FRANCE_ESQUISSE=[
+ [[51.05,2.55],[50.95,1.85],[50.20,1.55],[49.50,0.10],[49.35,-0.90],[49.70,-1.65],[49.05,-1.60],[48.62,-1.50],[48.65,-2.30],[48.80,-3.20],[48.72,-3.98],[48.45,-4.75],[48.05,-4.70],[47.80,-4.20],[47.55,-3.10],[47.20,-2.15],[46.90,-2.10],[46.15,-1.20],[45.57,-1.05],[44.60,-1.25],[43.50,-1.55],[43.37,-1.78],[42.85,-0.60],[42.80,0.60],[42.60,1.85],[42.45,2.90],[42.42,3.17],[42.90,3.05],[43.30,3.30],[43.55,3.95],[43.55,4.60],[43.35,5.35],[43.10,5.90],[43.15,6.65],[43.55,7.00],[43.70,7.28],[43.78,7.53],[44.35,6.95],[44.85,6.90],[45.25,6.90],[45.85,7.00],[46.15,6.80],[46.25,6.15],[46.75,6.45],[47.35,7.05],[47.58,7.55],[48.30,7.70],[48.97,8.20],[49.20,7.00],[49.45,6.35],[49.50,5.80],[49.70,5.10],[49.95,4.85],[50.15,4.82],[49.95,4.20],[50.35,3.75],[50.75,3.15],[51.00,2.85]],
+ [[43.00,9.42],[42.65,9.48],[41.90,9.40],[41.40,9.20],[41.55,8.78],[41.90,8.60],[42.10,8.55],[42.55,8.72],[42.70,9.10],[43.00,9.30]]
+];
+const STYLE_FRANCE={pane:'fond',color:'#9AA6B5',weight:1.5,fillColor:'#FFFFFF',fillOpacity:1};
+let franceChargee=false;
+async function chargerFrance(){
+  if(franceChargee) return; franceChargee=true;
+  try{
+    const r=await fetch('https://raw.githubusercontent.com/gregoiredavid/france-geojson/master/metropole.geojson');
+    if(!r.ok) throw new Error();
+    const gj=await r.json();
+    L.geoJSON(gj,{style:STYLE_FRANCE}).addTo(coucheFrance);
+  }catch(e){
+    for(const poly of FRANCE_ESQUISSE) L.polygon(poly,STYLE_FRANCE).addTo(coucheFrance);
+  }
+}
+let nationalConstruit=false;
+function construireNational(){
+  if(nationalConstruit) return; nationalConstruit=true;
+  for(const a of RESEAU){
+    const l=L.polyline(a.p,{color:a.c,weight:5,opacity:.95,lineCap:'round'})
+      .bindPopup(()=>`<b style="color:#C8102E">${a.r}</b> ${a.n}<br>Concessionnaire : <b>${a.s}</b>${lienFiches(a.s)}`);
+    const mid=a.p[Math.floor(a.p.length/2)];
+    l.bindTooltip(a.r,{permanent:true,direction:'center',className:'lbl-axe',offset:[0,0]});
+    l.addTo(coucheNational);
+  }
+}
+function basculerMode(simplifie){
+  document.getElementById('mCarte').classList.toggle('on',!simplifie);
+  document.getElementById('mReseau').classList.toggle('on',simplifie);
+  document.getElementById('legende').hidden=!simplifie;
+  document.body.classList.toggle('simplifie',simplifie);
+  if(simplifie){
+    construireNational(); chargerFrance();
+    map.removeLayer(tuiles); map.removeLayer(coucheAuto); map.removeLayer(couchePeages); map.removeLayer(coucheForces);
+    if(ligneVers) map.removeLayer(ligneVers);
+    coucheFrance.addTo(map);
+    coucheNational.addTo(map);
+    map.fitBounds([[41.3,-5.2],[51.3,9.7]]);
+  }else{
+    map.removeLayer(coucheNational); map.removeLayer(coucheFrance);
+    tuiles.addTo(map); coucheAuto.addTo(map); couchePeages.addTo(map); coucheForces.addTo(map);
+    if(ligneVers) ligneVers.addTo(map);
+    if(moi) map.setView([moi.lat,moi.lon],12);
+  }
+}
+document.getElementById('mCarte').onclick=()=>basculerMode(false);
+document.getElementById('mReseau').onclick=()=>basculerMode(true);
+
+/* ---------- Fiches concessionnaires (n° vert, n° rouge, renseignements — enregistrés sur l'appareil) ---------- */
+const SOCIETES=[
+ {id:"sanef",nom:"Sanef / SAPN",c:C.sanef},
+ {id:"aprr",nom:"APRR",c:C.aprr},
+ {id:"area",nom:"AREA",c:C.aprr},
+ {id:"asf",nom:"ASF (Vinci)",c:C.asf},
+ {id:"cofiroute",nom:"Cofiroute (Vinci)",c:C.cofi},
+ {id:"escota",nom:"Escota (Vinci)",c:C.escota},
+ {id:"arcour",nom:"Arcour (Vinci)",c:C.autre},
+ {id:"atmb",nom:"ATMB",c:C.autre},
+ {id:"sftrf",nom:"SFTRF (Maurienne)",c:C.autre},
+ {id:"atlandes",nom:"Atlandes",c:C.autre},
+ {id:"alienor",nom:"A'liénor",c:C.autre},
+ {id:"aliae",nom:"ALIAE (Eiffage)",c:C.autre},
+ {id:"alis",nom:"Alis",c:C.autre},
+ {id:"albea",nom:"Albea",c:C.autre},
+ {id:"millau",nom:"Viaduc de Millau (Eiffage)",c:C.autre},
+];
+let fichesData={};
+function chargerFiches(){try{fichesData=JSON.parse(localStorage.getItem('fiches-concessionnaires'))||{};}catch(e){fichesData={};}}
+function sauverFiches(){try{localStorage.setItem('fiches-concessionnaires',JSON.stringify(fichesData));}catch(e){/* mémoire seule */}}
+function construireFiches(){
+  chargerFiches();
+  const conteneur=document.getElementById('fichesListe');
+  conteneur.innerHTML='';
+  for(const s of SOCIETES){
+    const d=fichesData[s.id]||{vert:'',rouge:'',notes:''};
+    const el=document.createElement('div');
+    el.className='fiche'; el.id='fiche-'+s.id; el.style.borderLeftColor=s.c;
+    el.innerHTML=`<h3>${s.nom}</h3>
+      <div class="tel vert"><label>N° vert</label><input type="tel" inputmode="tel" data-soc="${s.id}" data-ch="vert" value="${d.vert}" placeholder="0800 …"><a data-app="vert" href="tel:${d.vert.replace(/\s/g,'')}" ${d.vert?'':'hidden'}>Appeler</a></div>
+      <div class="tel rouge"><label>N° rouge</label><input type="tel" inputmode="tel" data-soc="${s.id}" data-ch="rouge" value="${d.rouge}" placeholder="Urgence / PC sécurité"><a data-app="rouge" href="tel:${d.rouge.replace(/\s/g,'')}" ${d.rouge?'':'hidden'}>Appeler</a></div>
+      <label class="etiquette">Renseignements</label>
+      <textarea data-soc="${s.id}" data-ch="notes" placeholder="Interlocuteurs, horaires, consignes…">${d.notes}</textarea>`;
+    conteneur.appendChild(el);
+  }
+  conteneur.addEventListener('input',e=>{
+    const soc=e.target.dataset.soc,ch=e.target.dataset.ch; if(!soc) return;
+    fichesData[soc]=fichesData[soc]||{vert:'',rouge:'',notes:''};
+    fichesData[soc][ch]=e.target.value;
+    if(ch!=='notes'){
+      const a=e.target.parentElement.querySelector('a');
+      a.href='tel:'+e.target.value.replace(/\s/g,'');
+      a.hidden=!e.target.value.trim();
+    }
+    sauverFiches();
+  });
+}
+let fichesConstruites=false;
+window.ouvrirFiche=function(id){
+  if(!fichesConstruites){construireFiches();fichesConstruites=true;}
+  document.getElementById('fiches').hidden=false;
+  if(id){const f=document.getElementById('fiche-'+id); if(f) f.scrollIntoView({block:'start'});}
+};
+document.getElementById('mFiches').onclick=()=>ouvrirFiche();
+document.getElementById('fermerFiches').onclick=()=>{document.getElementById('fiches').hidden=true;};
+/* Liens "fiche" dans les bulles : détecte les sociétés citées dans un libellé */
+const MOTIFS_SOC=[[/sanef|sapn/i,'sanef'],[/aprr/i,'aprr'],[/area/i,'area'],[/asf/i,'asf'],[/cofiroute/i,'cofiroute'],
+ [/escota/i,'escota'],[/arcour/i,'arcour'],[/atmb/i,'atmb'],[/sftrf/i,'sftrf'],[/atlandes/i,'atlandes'],
+ [/li[ée]nor/i,'alienor'],[/aliae/i,'aliae'],[/\balis\b/i,'alis'],[/albea/i,'albea'],[/millau/i,'millau']];
+function lienFiches(libelle){
+  const ids=MOTIFS_SOC.filter(m=>m[0].test(libelle)).map(m=>m[1]);
+  if(!ids.length) return '';
+  return '<br>'+ids.map(id=>`<span class="lien-fiche" data-fiche="${id}">Fiche ${SOCIETES.find(s=>s.id===id).nom.split(' ')[0]}</span>`).join(' · ');
+}
+/* Écouteur délégué : fonctionne même quand les onclick inline sont bloqués (CSP, aperçus) */
+document.addEventListener('click',e=>{
+  const l=e.target.closest('.lien-fiche');
+  if(l){e.preventDefault();map.closePopup();ouvrirFiche(l.dataset.fiche);}
+});
+
+/* ---------- Géolocalisation ---------- */
+let watchId=null;
+function setStatut(t,err){const s=document.getElementById('statut');s.textContent=t;s.className=err?'err':'';}
+function surPosition(pos){
+  const c=pos.coords;
+  moi={lat:c.latitude,lon:c.longitude};
+  if(c.heading!==null&&!isNaN(c.heading)&&c.speed>1) capActuel=c.heading;
+  else if(dernierePos&&distance(dernierePos,moi)>15) capActuel=bearing(dernierePos,moi);
+  dernierePos=moi;
+  document.getElementById('vitesse').textContent=c.speed!=null?Math.round(c.speed*3.6)+' km/h':'—';
+  document.getElementById('cap').textContent=capActuel!==null?Math.round(capActuel)+'°':'—';
+  document.getElementById('precision').textContent='± '+Math.round(c.accuracy)+' m';
+  if(!marqueurMoi){
+    marqueurMoi=L.marker([moi.lat,moi.lon],{icon:L.divIcon({className:'marqueur-moi'})}).addTo(map);
+    cercleMoi=L.circle([moi.lat,moi.lon],{radius:c.accuracy,color:'#0A3D91',weight:1,fillOpacity:.08}).addTo(map);
+    map.setView([moi.lat,moi.lon],12);
+  }else{marqueurMoi.setLatLng([moi.lat,moi.lon]);cercleMoi.setLatLng([moi.lat,moi.lon]).setRadius(c.accuracy);}
+  // recharge le réseau si on s'est éloigné de plus de 25 km du dernier chargement
+  if(!derniereRequete||distance(derniereRequete,moi)>25000) chargerReseau(moi).then(analyser);
+  else analyser();
+}
+function surErreur(e){
+  const msg={1:"Localisation refusée. Autorisez-la dans les réglages du navigateur.",
+             2:"Position indisponible. Vérifiez que le GPS est activé.",
+             3:"Délai dépassé. Réessayez à ciel dégagé."}[e.code]||e.message;
+  setStatut(msg,true);
+}
+document.getElementById('btnLoc').onclick=()=>{
+  if(!navigator.geolocation){setStatut("Ce navigateur ne fournit pas la géolocalisation.",true);return;}
+  if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;
+    document.getElementById('btnLoc').textContent="Suivre ma position";setStatut("Suivi arrêté.");return;}
+  setStatut("Recherche du signal GPS…");
+  watchId=navigator.geolocation.watchPosition(surPosition,surErreur,{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+  document.getElementById('btnLoc').textContent="Arrêter le suivi";
+};
+document.getElementById('btnRefresh').onclick=()=>{ if(moi) chargerReseau(moi).then(analyser); else setStatut("Localisez-vous d'abord.",true); };
+</script>
+<script>
+if('serviceWorker' in navigator && location.protocol==='https:'){
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
